@@ -150,6 +150,9 @@ static class Fixer
         });
     }
 
+    public static bool IsEnglishShort(string word) { return English.ContainsKey(word) || Short.ContainsKey(word); }
+    public static bool IsCommon(string word) { lock (Words) return Words.ContainsValue(word); }
+
     static string Find(Dictionary<string, string> words, string word)
     {
         string fix;
@@ -249,7 +252,7 @@ static class Fixer
         if (!rule.StartsWith("MORFOLOGIK") && !rule.StartsWith("HUNSPELL")) return options.FirstOrDefault();
         if (old.Equals("czesc", StringComparison.OrdinalIgnoreCase)) return old[0] == 'C' ? "Cześć" : "cześć";
         // Names, acronyms and nicknames stay as typed.
-        if (old.Any(char.IsDigit) || old.Skip(1).Any(char.IsUpper)) return null;
+        if (Speller.Keep.Contains(old.ToLowerInvariant()) || old.Any(char.IsDigit) || old.Skip(1).Any(char.IsUpper)) return null;
         string plain = Plain(old);
         string accents = options.FirstOrDefault(o => Plain(o) == plain);
         if (accents != null) return accents;
@@ -291,7 +294,7 @@ static class Fixer
     // A full stop added during a pause goes away when the user carries on with the same sentence.
     public static string DropDot(string text, int dot)
     {
-        if (dot < 0 || dot >= text.Length || ".?".IndexOf(text[dot]) < 0) return text;
+        if (dot < 0 || dot >= text.Length || ".?!".IndexOf(text[dot]) < 0) return text;
         string rest = text.Substring(dot + 1).TrimStart();
         return rest == "" || char.IsUpper(rest[0]) ? text : text.Remove(dot, 1);
     }
@@ -327,6 +330,13 @@ static class Fixer
         Eq(Local("hey what are you doing", none, new HashSet<string>()), "hey, what are you doing");
         Eq(End("Siema, co dzisiaj robisz"), "Siema, co dzisiaj robisz?");
         if (Speller.Polish("przyjsc") != null) Eq(Local("nwm moze przyjde pozniej ", none, new HashSet<string>()), "nie wiem, może przyjdę później ");
+        if (Speller.Polish("przyjsc") != null)
+        {
+            Eq(Local("nei wiem ktso to zrboic umie ", none, new HashSet<string>()), "nie wiem ktoś to zrobić umie ");
+            Eq(Local("on porpaia to szysbze niehc ejstem wlasnei tetsujesz dizala teraaz jets wogole ", none, new HashSet<string>()), "on poprawia to szybsze niech jestem właśnie testujesz działa teraz jest w ogóle ");
+            Eq(Local("ziom ta apka na discord jest spoko bro Kasia tez ", none, new HashSet<string>()), "ziom ta apka na discord jest spoko bro Kasia też ");
+        }
+        Eq(Local("teh dog dont liek me cuz it is new here ", none, new HashSet<string>()), "the dog don't liek me because it is new here ");
         Eq(End("ale beka XD"), "ale beka XD");
         Eq(Local("xd to jest wogole dziwne ", none, new HashSet<string>()), "XD to jest w ogóle dziwne ");
         Eq(Local("how are u ", none, new HashSet<string>()), "how are you ");

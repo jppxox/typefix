@@ -105,7 +105,7 @@ class App : ApplicationContext
     IntPtr window;
     Stage next;
     int version, session, misses, dot = -1;
-    static int chatSettle = 130, chatPace = 15; // ms: editors like Discord's need a rest after a fix, then the held keys one at a time
+    static int chatGap = 120, chatSettle = 130, chatPace = 15; // ms: editors like Discord's need a quiet moment before a fix, a rest after it, then the held keys one at a time
     bool chat;
     readonly List<KBD> waiting = new List<KBD>();
     bool enabled, started, busy, sending, deadKey, replaying, enterHeld, clean;
@@ -187,7 +187,12 @@ class App : ApplicationContext
         {
             var k = (KBD)Marshal.PtrToStructure(data, typeof(KBD));
             // Presses and releases are both held and replayed in order; a lone Ctrl press would leave Ctrl stuck.
-            if (k.extra != Mine && k.extra != Replayed && (sending || replaying)) { waiting.Add(k); return (IntPtr)1; }
+            if (k.extra != Mine && k.extra != Replayed && (sending || replaying || enterHeld))
+            {
+                bool repeat = enterHeld && k.vk == 13 && waiting.All(w => w.vk == 13); // Enter kept down
+                if (!repeat) waiting.Add(k);
+                return (IntPtr)1;
+            }
             if (k.extra != Mine && ((int)msg == 0x100 || (int)msg == 0x104) && Key(k)) return (IntPtr)1;
         }
         return CallNextHookEx(IntPtr.Zero, code, msg, data);
@@ -202,6 +207,7 @@ class App : ApplicationContext
         enterHeld = false; enterTimer.Stop();
         send(new[] { Press(13, 0, 0), Press(13, 0, 2) });
         Clear();
+        Replay();
     }
 
     bool HoldEnter()
@@ -219,16 +225,6 @@ class App : ApplicationContext
     bool Key(KBD k)
     {
         int vk = (int)k.vk;
-        if (enterHeld && !(vk >= 0xA0 && vk <= 0xA5))
-        {
-            if (vk == 13) return true;
-            // This key has to land after the Enter, so send both in order.
-            ReleaseEnter();
-            var again = vk == 0xE7 ? Press(0, (ushort)k.scan, 4) : Press((ushort)vk, (ushort)k.scan, 0);
-            again.u.ki.extra = IntPtr.Zero;
-            send(new[] { again });
-            return true;
-        }
         if (vk == 0x10 || vk == 0x11 || vk == 0x12 || vk == 0x14 || (vk >= 0xA0 && vk <= 0xA5)) return false;
         IntPtr fg = GetForegroundWindow();
         if (fg != window) { Clear(); window = fg; chat = IsChat(fg); }
@@ -265,7 +261,7 @@ class App : ApplicationContext
     void Touch(bool wordEnded)
     {
         version++; clean = false;
-        Schedule(wordEnded ? Stage.Words : Stage.Online, wordEnded ? 1 : Prefs.Delay);
+        Schedule(wordEnded ? Stage.Words : Stage.Online, wordEnded ? (chat ? chatGap : 1) : Prefs.Delay);
     }
 
     static bool IsChat(IntPtr win)
@@ -309,11 +305,12 @@ class App : ApplicationContext
             });
             if (ses != session || GetForegroundWindow() != win) return;
             if (r == null) { Status(note); return; }
+            if (dot >= 0) dot += r.Text.Length - screen.Length; // only spaces can follow it, so its distance from the end holds
             string now = buf.ToString(), more = "";
             if (v != version)
             {
                 // The user typed on meanwhile: keep the fix and put the new letters behind it.
-                if (screen != typed || !now.StartsWith(typed, StringComparison.Ordinal)) return;
+                if (chat || screen != typed || !now.StartsWith(typed, StringComparison.Ordinal)) return;
                 more = now.Substring(typed.Length);
             }
             else now = screen;
@@ -333,7 +330,7 @@ class App : ApplicationContext
             misses = 0;
             buf.Clear().Append(target);
             if (more == "" && r.Dot >= 0) dot = r.Dot;
-            else if (dot >= target.Length || (dot >= 0 && (".?".IndexOf(target[dot]) < 0 || target.Substring(dot + 1).Trim() != ""))) dot = -1;
+            else if (dot < 0 || dot >= target.Length || ".?!".IndexOf(target[dot]) < 0 || target.Substring(dot + 1).Trim() != "") dot = -1;
             rejected.UnionWith(r.Changes);
             if (target != now) Status("fixed in " + clock.ElapsedMilliseconds + " ms");
             else if (stage == Stage.Online && !online) Status("server limit, only built-in words for now");
@@ -437,10 +434,12 @@ class App : ApplicationContext
         try
         {
             if (!await Shows(old, null)) return false;
+            string before = chat ? tail(old.Length + 8) : null;
             if (same < old.Length)
             {
                 if (!replace(old.Length - same, "")) return false;
                 await Shows(kept, old);
+                if (chat && !await Trim(before, old.Substring(same))) return false;
             }
             if (text != "" && !replace(0, text)) return false;
             await Shows(now, null);
@@ -448,6 +447,24 @@ class App : ApplicationContext
             return true;
         }
         finally { sending = false; }
+    }
+
+    // Discord sometimes drops a backspace: compare with the screen and delete what is left.
+    async Task<bool> Trim(string before, string removed)
+    {
+        if (before == null) return true;
+        string want = before.Substring(0, before.Length - Clean(removed).Length);
+        for (int i = 0; i < 4; i++)
+        {
+            await Task.Delay(40);
+            string s = tail(want.Length + removed.Length);
+            if (s == null || s.EndsWith(want, StringComparison.Ordinal) && (want != "" || s.Trim() == "" || "\r\n\uFFFC".IndexOf(s[s.Length - 1]) >= 0)) return true;
+            int left = 1;
+            while (left < removed.Length && !s.EndsWith(want + removed.Substring(0, left), StringComparison.Ordinal)) left++;
+            if (left == removed.Length) return false;
+            replace(left, "");
+        }
+        return false;
     }
 
     static Task<bool> Shows(string text, string gone)
