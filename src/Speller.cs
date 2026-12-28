@@ -25,8 +25,8 @@ static class Speller
     static bool Valid(IChecker c, string word) { object error; return c.Check(word).Next(out error) != 0; }
 
     // Slang the dictionary does not know and would "repair" into something else.
-    public static readonly HashSet<string> Keep = new HashSet<string>(("siema siemka siemano ziom ziomek ziomy ziomek bro bruh nara narka elo apka apki apkę apce insta fejs fb yt tt dc luzik essa rel sus cringe xd xdd lol lmao omg wtf " +
-        "discord youtube tiktok twitch messenger whatsapp google steam fortnite minecraft roblox github spotify netflix chatgpt claude pls plis thx spk jj nwm wgl git gitara mid npc skibidi rizz gg wp ez lag fps").Split(' '));
+    public static readonly HashSet<string> Keep = new HashSet<string>(("siema siemka siemano ziom ziomek ziomy ziomek bro bruh nara narka elo apka apki apkę apce insta fejs fb yt tt dc luzik essa rel sus cringe xd xdd lol lmao " +
+        "discord youtube tiktok twitch messenger whatsapp google steam fortnite minecraft roblox github spotify netflix chatgpt claude plis jj git gitara mid npc skibidi rizz gg wp ez lag fps").Split(' '));
 
     // The word itself when it is Polish, the repaired one when accents are missing or letters are swapped, null when it is not Polish.
     public static string Polish(string word)
@@ -60,7 +60,7 @@ static class Speller
     static string Best(IEnumerable<string> options) { return options.OrderByDescending(Fixer.IsCommon).FirstOrDefault(); }
 
     // Two neighbouring letters the wrong way round.
-    static bool Swapped(string a, string b)
+    public static bool Swapped(string a, string b)
     {
         if (a.Length != b.Length || a.Length < 3) return false;
         int i = 0;
@@ -77,14 +77,19 @@ static class Speller
         return b.Length > a.Length || longer.Count(c => c == rest[0]) > 1;
     }
 
+    // Clear signs of English, although the Polish dictionary lists some of them.
+    static readonly HashSet<string> Clear = new HashSet<string>(("the and is are were you your yours this that these those with have has had what when where why how who which they them their there he she it its his him our we us not because from for about into " +
+        "just like really very can will would could should did does best good bad day today tomorrow yesterday time thing think know want need get got make people friend thanks thank please yes yeah hello hey hi been being going said nice cool help home work").Split(' '));
+
     // Which language the text is in. Misspelt words say nothing, so they do not count.
     static void Count(string text, out int yes, out int no)
     {
         yes = no = 0;
-        foreach (Match m in Regex.Matches(text, @"\p{L}{2,}"))
+        foreach (Match m in Regex.Matches(text, @"\p{L}+['’]\p{L}+|\p{L}{2,}"))
         {
+            if (m.Value.IndexOfAny(new[] { '\'', '’' }) > 0) { no += 2; continue; } // don't, it's
             string found = Polish(m.Value);
-            if (found == null) no++;
+            if (found == null || Clear.Contains(m.Value.ToLowerInvariant())) no++;
             else if (!Keep.Contains(found) && Fixer.Plain(found) == Fixer.Plain(m.Value)) yes++;
         }
     }

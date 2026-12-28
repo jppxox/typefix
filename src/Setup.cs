@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Reflection;
 using System.Windows.Forms;
@@ -11,7 +12,7 @@ static class Setup
 {
     const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\Typefix";
     static readonly string Dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"Programs\Typefix");
-    static readonly string Exe = Path.Combine(Dir, "Typefix.exe"), Remover = Path.Combine(Dir, "Uninstall.exe");
+    static readonly string Exe = Path.Combine(Dir, "Typefix.exe"), Remover = Path.Combine(Dir, "Uninstall.exe"), Harper = Path.Combine(Dir, "harper-ls.exe"), License = Path.Combine(Dir, "HARPER-LICENSE.txt");
     static readonly string Link = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "Typefix.lnk");
 
     [STAThread]
@@ -37,6 +38,11 @@ static class Setup
         Directory.CreateDirectory(Dir);
         using (var from = Assembly.GetExecutingAssembly().GetManifestResourceStream("Typefix.exe"))
         using (var to = File.Create(Exe)) from.CopyTo(to);
+        using (var zip = new ZipArchive(Assembly.GetExecutingAssembly().GetManifestResourceStream("harper-ls.zip")))
+        using (var from = zip.GetEntry("harper-ls.exe").Open())
+        using (var to = File.Create(Harper)) from.CopyTo(to);
+        using (var from = Assembly.GetExecutingAssembly().GetManifestResourceStream("HARPER-LICENSE.txt"))
+        using (var to = File.Create(License)) from.CopyTo(to);
         string me = Application.ExecutablePath;
         if (!me.Equals(Remover, StringComparison.OrdinalIgnoreCase)) File.Copy(me, Remover, true);
 
@@ -63,6 +69,8 @@ static class Setup
         if (!quiet && MessageBox.Show("Remove Typefix and its settings?", "Typefix", MessageBoxButtons.OKCancel) != DialogResult.OK) return;
         CloseApp();
         File.Delete(Exe);
+        File.Delete(Harper);
+        File.Delete(License);
         File.Delete(Link);
         using (var k = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run")) k.DeleteValue("Typefix", false);
         Registry.CurrentUser.DeleteSubKeyTree(@"Software\Typefix", false);
@@ -74,8 +82,8 @@ static class Setup
     // Only the installed copy, found by its path.
     static void CloseApp()
     {
-        foreach (var p in Process.GetProcessesByName("Typefix"))
+        foreach (var p in Process.GetProcessesByName("Typefix").Concat(Process.GetProcessesByName("harper-ls")))
             using (p)
-                if (p.MainModule.FileName.Equals(Exe, StringComparison.OrdinalIgnoreCase)) { p.Kill(); p.WaitForExit(5000); }
+                if (Path.GetDirectoryName(p.MainModule.FileName).Equals(Dir, StringComparison.OrdinalIgnoreCase)) { p.Kill(); p.WaitForExit(5000); }
     }
 }

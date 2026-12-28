@@ -105,8 +105,8 @@ class MainWindow : Form
     readonly Label status = new Label();
     readonly List<Row> rows = new List<Row>();
     readonly Pill quiet, main, back;
-    readonly TextBox skip, server;
-    readonly Label skipLabel, serverLabel;
+    readonly TextBox skip, server, keep, own;
+    readonly Label skipLabel, serverLabel, keepLabel, ownLabel;
     readonly Row shortcut;
     readonly Action agree, toggle;
     float light = .35f;
@@ -122,10 +122,10 @@ class MainWindow : Form
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         BackColor = Style.Back; ForeColor = Style.Text; KeyPreview = true;
         StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(Style.Px(860), Style.Px(540));
-        MinimumSize = new Size(Style.Px(680), Style.Px(560));
+        ClientSize = new Size(Style.Px(860), Style.Px(610));
+        MinimumSize = new Size(Style.Px(700), Style.Px(650));
 
-        source.Text = "Text is checked by languagetool.org"; source.LinkArea = new LinkArea(19, 16);
+        source.Text = "Polish is checked by languagetool.org"; source.LinkArea = new LinkArea(21, 16);
         source.LinkColor = Style.Text; source.ActiveLinkColor = Color.White; source.ForeColor = Style.Dim; source.BackColor = Style.Back;
         source.Font = Style.Font(13, false); source.AutoSize = true;
         source.LinkClicked += delegate { System.Diagnostics.Process.Start("https://languagetool.org"); };
@@ -149,10 +149,14 @@ class MainWindow : Form
         Flag("Capital letters", "Capitals", () => Prefs.Capitals);
         Flag("Full stop at the end", "EndMark", () => Prefs.EndMark);
         Flag("Finish the sentence on Enter", "HoldEnter", () => Prefs.HoldEnter);
-        rows.Add(new Row("Reset skipped apps and server", () => "Reset", null, () => { Prefs.Set("Skip", Prefs.DefaultSkip); Prefs.Set("Server", Fixer.PublicServer); LoadFields(); }));
+        Flag("Online check for Polish", "Online", () => Prefs.Online);
         settings.Controls.AddRange(rows.ToArray());
-        skip = Field("Skipped apps (process names, comma separated)", out skipLabel);
-        server = Field("LanguageTool server (https, or http on this computer)", out serverLabel);
+        keep = Field("Never change these words (comma separated)", out keepLabel);
+        own = Field("Your own fixes (typed=fixed, typed=fixed)", out ownLabel);
+        skip = Field("Skipped apps (process names)", out skipLabel);
+        server = Field("LanguageTool server for Polish", out serverLabel);
+        keep.Leave += delegate { Prefs.Set("Keep", keep.Text); };
+        own.Leave += delegate { Prefs.Set("Own", own.Text); };
         skip.Leave += delegate { Prefs.Set("Skip", skip.Text); };
         server.Leave += delegate
         {
@@ -184,7 +188,7 @@ class MainWindow : Form
         settings.Controls.Add(label); settings.Controls.Add(box);
         return box;
     }
-    void LoadFields() { if (skip != null) skip.Text = Prefs.Skip; if (server != null) server.Text = Prefs.Server; }
+    void LoadFields() { if (keep != null) keep.Text = Prefs.Keep; if (own != null) own.Text = Prefs.Own; if (skip != null) skip.Text = Prefs.Skip; if (server != null) server.Text = Prefs.Server; }
 
     protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); Style.Dwm(Handle, 20, 1); }
 
@@ -232,6 +236,12 @@ class MainWindow : Form
 
     Rectangle WordBox { get { int p = Style.Px(33); return new Rectangle(p, Style.Px(50), home.Width - 2 * p, Math.Max(Style.Px(100), home.Height - Style.Px(300))); } }
 
+    static void Place(Label label, TextBox box, int x, int y, int width)
+    {
+        label.Location = new Point(x - Style.Px(3), y);
+        box.SetBounds(x, y + Style.Px(22), width, 0, BoundsSpecified.Location | BoundsSpecified.Width);
+    }
+
     void Arrange()
     {
         if (back == null) return;
@@ -244,8 +254,8 @@ class MainWindow : Form
         int gap = Style.Px(40), col = (w - 2 * p - gap) / 2, half = rows.Count / 2;
         for (int i = 0; i < rows.Count; i++) { rows[i].Width = col; rows[i].Location = new Point(p + i / half * (col + gap), Style.Px(26) + i % half * rows[i].Height); }
         int y = Style.Px(26) + half * rows[0].Height + Style.Px(18);
-        skipLabel.Location = new Point(p - Style.Px(3), y); skip.SetBounds(p, y + Style.Px(22), w - 2 * p, 0, BoundsSpecified.Location | BoundsSpecified.Width);
-        serverLabel.Location = new Point(p - Style.Px(3), y + Style.Px(58)); server.SetBounds(p, y + Style.Px(80), w - 2 * p, 0, BoundsSpecified.Location | BoundsSpecified.Width);
+        Place(keepLabel, keep, p, y, col); Place(ownLabel, own, p + col + gap, y, col);
+        Place(skipLabel, skip, p, y + Style.Px(62), col); Place(serverLabel, server, p + col + gap, y + Style.Px(62), col);
         back.Location = new Point(w - p - back.Width, h - Style.Px(66));
     }
 
@@ -287,7 +297,7 @@ class MainWindow : Form
             }
         }
         string message = !Prefs.Consent
-            ? "Typefix reads what you type in every app and sends it to LanguageTool servers to be checked. It skips password fields it recognises, terminals and code editors. It stores none of your text."
+            ? "Typefix reads what you type in every app. English is checked on this computer; other text is sent to LanguageTool servers. It skips password fields it recognises, terminals and code editors. It stores none of your text."
             : on ? "Type however you like. I'll fix it.\n" + Prefs.ShortcutText + " turns it off." : "You're on your own now.\n" + Prefs.ShortcutText + " turns it back on.";
         using (var font = Style.Font(Prefs.Consent ? 18 : 15, false))
             TextRenderer.DrawText(g, message, font, new Rectangle(Style.Px(30), main.Top - Style.Px(2), quiet.Left - Style.Px(50), Style.Px(105)), Style.Text, TextFormatFlags.WordBreak);

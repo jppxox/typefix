@@ -51,6 +51,9 @@ static class Prefs
     public static bool HoldEnter { get { return Get("HoldEnter", 1) == 1; } }
     public static bool Notify { get { return Get("Notify", 1) == 1; } }
     public static Keys Shortcut { get { return (Keys)Get("Shortcut", (int)(Keys.Control | Keys.Alt | Keys.P)); } }
+    public static bool Online { get { return Get("Online", 1) == 1; } }
+    public static string Keep { get { return Get("Keep", ""); } }          // words never changed
+    public static string Own { get { return Get("Own", ""); } }            // typed=fixed pairs
     public static string Skip { get { return Get("Skip", DefaultSkip); } }
     public static string Server { get { string s = Get("Server", Fixer.PublicServer); return ValidServer(s) ? s : Fixer.PublicServer; } }
 
@@ -132,13 +135,14 @@ class App : ApplicationContext
         if (SetWindowsHookEx(13, keyProc, module, 0) == IntPtr.Zero || SetWindowsHookEx(14, mouseProc, module, 0) == IntPtr.Zero)
             throw new System.ComponentModel.Win32Exception();
         enabled = started = true;
+        Task.Run(() => { if (Harper.Available) Harper.Check("Hello."); }); // ready before the first word
         if (hotKey.Register(Prefs.Shortcut)) Notify(true);
         else Toast.Pop("Shortcut is taken", Prefs.ShortcutText + " belongs to another app", true);
     }
 
     void Agree() { Prefs.Set("Consent", 1); Start(); }
     void Open() { ui.Show(); if (ui.WindowState == FormWindowState.Minimized) ui.WindowState = FormWindowState.Normal; ui.Activate(); }
-    void Quit() { ReleaseEnter(); tray.Visible = false; ExitThread(); }
+    void Quit() { ReleaseEnter(); tray.Visible = false; Harper.Stop(); ExitThread(); }
 
     void Notify(bool on)
     {
@@ -301,7 +305,7 @@ class App : ApplicationContext
                 screen = inspect(win, typed, out start, out end, out note);
                 if (screen == null) return null;
                 polish = Speller.IsPolish(screen);
-                return Fixer.Fix(Fixer.DropDot(screen, oldDot), start, end ? minWords : 0, online, skip);
+                return Fixer.Fix(Fixer.DropDot(screen, oldDot), start, end ? minWords : 0, online, forEnter || stage == Stage.End ? 2 : stage == Stage.Online ? 1 : 0, skip);
             });
             if (ses != session || GetForegroundWindow() != win) return;
             if (r == null) { Status(note); return; }
@@ -333,11 +337,10 @@ class App : ApplicationContext
             else if (dot < 0 || dot >= target.Length || ".?!".IndexOf(target[dot]) < 0 || target.Substring(dot + 1).Trim() != "") dot = -1;
             rejected.UnionWith(r.Changes);
             if (target != now) Status("fixed in " + clock.ElapsedMilliseconds + " ms");
-            else if (stage == Stage.Online && !online) Status("server limit, only built-in words for now");
+            else if (stage == Stage.Online && !online && polish && Prefs.Online) Status("server limit, only built-in words for now");
             if (v != version) return; // Touch has already scheduled the next step
             if (waiting.Count > 0) return; // these keys schedule it
-            // The built-in dictionary has done Polish; other text goes online after every word while the server's limit is far.
-            if (stage == Stage.Words) Schedule(Stage.Online, !polish && Fixer.LastMinute < 10 ? 1 : Prefs.Delay);
+            if (stage == Stage.Words) Schedule(Stage.Online, Prefs.Delay);
             else
             {
                 clean = true;
@@ -549,6 +552,12 @@ class App : ApplicationContext
     static void SelfTest()
     {
         Fixer.SelfTest();
+        if (Harper.Available)
+        {
+            var r = Fixer.Fix("i cant beleive she definately liked it", true, 2, false, 2, new HashSet<string>());
+            Harper.Stop();
+            if (r.Text != "I can't believe she definitely liked it.") throw new Exception("Harper: " + r.Text);
+        }
         if (Match("Hej. mysle ze nie mogę", "mysle ze nie moge") != "mysle ze nie mogę") throw new Exception("Match: close text");
         if (Match("cos zupelnie innego", "mysle ze nie moge") != null) throw new Exception("Match: other text");
         if (Prefs.ValidServer("http://example.com/v2/check") || !Prefs.ValidServer("http://localhost:8081/v2/check")) throw new Exception("ValidServer");

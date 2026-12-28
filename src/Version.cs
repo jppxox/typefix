@@ -1,3 +1,3 @@
 [assembly: System.Reflection.AssemblyTitle("Typefix")]
 [assembly: System.Reflection.AssemblyProduct("Typefix")]
-[assembly: System.Reflection.AssemblyVersion("1.0.2.0")]
+[assembly: System.Reflection.AssemblyVersion("1.1.0.0")]
