@@ -43,7 +43,7 @@ static class Prefs
     public static bool Consent { get { return Get("Consent", 0) == 1; } }
     public static int Language { get { return Get("Language", 0); } }        // 0 auto, 1 Polish, 2 English
     public static int Variant { get { return Get("Variant", 0); } }          // 0 US, 1 UK
-    public static int Delay { get { return Math.Max(100, Get("Delay", 500)); } }
+    public static int Delay { get { return Math.Max(100, Get("Delay", 250)); } }
     public static bool Spelling { get { return Get("Spelling", 1) == 1; } }
     public static bool Grammar { get { return Get("Grammar", 1) == 1; } }
     public static bool Capitals { get { return Get("Capitals", 1) == 1; } }
@@ -82,15 +82,16 @@ class App : ApplicationContext
 {
     enum Stage { Words, Online, End } // built-in words at once, LanguageTool after a short pause, full stop after a longer one
 
-    const int EndMs = 1100, MaxText = 600, EnterMs = 1500;
+    const int EndMs = 700, MaxText = 600, EnterMs = 700; // Enter waits for the fix, EnterMs at most
     static readonly IntPtr Mine = (IntPtr)0x54595046;
-    // Enter sends the message here, so it waits for the fix (EnterMs at most).
+    // These report their text loosely, so a mismatch with the typed keys is not a reason to stop.
     static readonly HashSet<string> Chats = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
         "Discord", "DiscordPTB", "DiscordCanary", "Vesktop", "Slack", "Telegram", "Messenger", "WhatsApp", "WhatsApp.Root", "Signal", "ms-teams" };
 
     // Returns the text on screen that matches what was typed, or null when it must not be sent or changed.
     delegate string Inspector(IntPtr win, string typed, out bool start, out bool end, out string note);
-    static Inspector inspect = Inspect; // both replaced in tests
+    static Inspector inspect = Inspect; // all three replaced in tests
+    static Func<int, string, bool> replace = ReplaceOnScreen;
     static Func<INPUT[], uint> send = k => SendInput((uint)k.Length, k, Marshal.SizeOf(typeof(INPUT)));
 
     readonly StringBuilder buf = new StringBuilder();
@@ -103,7 +104,8 @@ class App : ApplicationContext
     IntPtr window;
     Stage next;
     int version, session, dot = -1;
-    bool enabled, started, busy, deadKey, enterHeld, clean;
+    readonly List<KBD> waiting = new List<KBD>();
+    bool enabled, started, busy, sending, deadKey, enterHeld, clean;
     DateTime retryAt;
 
     App()
@@ -181,6 +183,7 @@ class App : ApplicationContext
         if (code >= 0 && enabled && ((int)msg == 0x100 || (int)msg == 0x104))
         {
             var k = (KBD)Marshal.PtrToStructure(data, typeof(KBD));
+            if (k.extra != Mine && sending) { waiting.Add(k); return (IntPtr)1; } // replayed once the fix is in
             if (k.extra != Mine && Key(k)) return (IntPtr)1;
         }
         return CallNextHookEx(IntPtr.Zero, code, msg, data);
@@ -200,12 +203,8 @@ class App : ApplicationContext
     bool HoldEnter()
     {
         string typed = buf.ToString();
-        if (!Prefs.HoldEnter || !HasWord(typed)) return false;
+        if (!Prefs.HoldEnter || !Regex.IsMatch(typed, @"\p{L}{2}") || "/!".IndexOf(typed.TrimStart().PadRight(1)[0]) >= 0) return false; // a command
         if ("@#:/".IndexOf(typed.Substring(typed.LastIndexOf(' ') + 1).PadRight(1)[0]) >= 0) return false; // Enter picks a suggestion
-        uint pid;
-        GetWindowThreadProcessId(window, out pid);
-        try { using (var p = Process.GetProcessById((int)pid)) if (!Chats.Contains(p.ProcessName)) return false; }
-        catch (ArgumentException) { return false; }
         enterHeld = true;
         enterTimer.Start();
         Schedule(clean ? Stage.End : Stage.Online, 1);
@@ -274,14 +273,15 @@ class App : ApplicationContext
         if (busy) return; // the timer keeps ticking and tries again
         timer.Stop();
         string typed = buf.ToString();
-        if (!HasWord(typed)) return;
+        if (!HasWord(typed) && !enterHeld) return;
         int v = version, ses = session, oldDot = dot;
         var skip = rejected;
         IntPtr win = window;
         bool forEnter = enterHeld;
         Stage stage = next == Stage.Online && clean ? Stage.End : next;
         bool online = stage == Stage.Online && DateTime.Now >= retryAt && !Fixer.Busy;
-        bool addEnd = Prefs.EndMark && (forEnter || stage == Stage.End);
+        int minWords = !Prefs.EndMark ? 0 : forEnter ? 1 : stage == Stage.End ? 2 : 0;
+        bool polish = false;
         string note = null, screen = null;
         var clock = Stopwatch.StartNew();
         busy = true;
@@ -291,7 +291,9 @@ class App : ApplicationContext
             {
                 bool start, end;
                 screen = inspect(win, typed, out start, out end, out note);
-                return screen == null ? null : Fixer.Fix(Fixer.DropDot(screen, oldDot), start, addEnd && end, online, skip);
+                if (screen == null) return null;
+                polish = Speller.IsPolish(screen);
+                return Fixer.Fix(Fixer.DropDot(screen, oldDot), start, end ? minWords : 0, online, skip);
             });
             if (ses != session || GetForegroundWindow() != win) return;
             if (r == null) { Status(note); return; }
@@ -305,15 +307,17 @@ class App : ApplicationContext
             else now = screen;
             if (Down(0x10) || Down(0x11) || Down(0x12)) { if (!forEnter && v == version) Schedule(stage, 30); return; }
             string target = tail == "" ? r.Text : Fixer.DropDot(r.Text + tail, r.Dot >= 0 ? r.Dot : dot);
-            if (target != now && !Replace(now, target)) { Clear(); return; }
             buf.Clear().Append(target);
+            if (target != now && !Replace(now, target)) { Clear(); return; }
             if (tail == "" && r.Dot >= 0) dot = r.Dot;
             else if (dot >= target.Length || (dot >= 0 && (".?".IndexOf(target[dot]) < 0 || target.Substring(dot + 1).Trim() != ""))) dot = -1;
             rejected.UnionWith(r.Changes);
             if (target != now) Status("fixed in " + clock.ElapsedMilliseconds + " ms");
             else if (stage == Stage.Online && !online) Status("server limit, only built-in words for now");
             if (v != version) return; // Touch has already scheduled the next step
-            if (stage == Stage.Words) Schedule(Stage.Online, Prefs.Delay);
+            if (waiting.Count > 0) { Replay(); return; } // these keys schedule it
+            // The built-in dictionary has done Polish; other text goes online after every word while the server's limit is far.
+            if (stage == Stage.Words) Schedule(Stage.Online, !polish && Fixer.LastMinute < 10 ? 1 : Prefs.Delay);
             else
             {
                 clean = true;
@@ -332,6 +336,7 @@ class App : ApplicationContext
         {
             busy = false;
             if (forEnter) ReleaseEnter();
+            Replay();
         }
     }
 
@@ -351,10 +356,10 @@ class App : ApplicationContext
         AutomationElement el;
         try
         {
-            note = "skipping a password or address field";
+            note = "skipping a password, address or search field";
             el = AutomationElement.FocusedElement;
             if (el == null || el.Current.IsPassword) return null;
-            if (Regex.IsMatch(el.Current.Name ?? "", "address and search bar|pasek adresu", RegexOptions.IgnoreCase)) return null;
+            if (Regex.IsMatch(el.Current.Name ?? "", "address and search bar|pasek adresu|^(search|szukaj|wyszukaj)", RegexOptions.IgnoreCase)) return null;
         }
         catch (Exception) { note = "cannot tell if this is a password field"; return null; }
         try
@@ -398,13 +403,52 @@ class App : ApplicationContext
         return best;
     }
 
-    static bool Replace(string old, string now)
+    // A key pressed while the fix is being typed would land in the middle of it, so OnKey holds it back until Replay.
+    bool Replace(string old, string now)
     {
         int same = 0;
         while (same < old.Length && same < now.Length && old[same] == now[same]) same++;
+        sending = true;
+        try { return replace(old.Length - same, now.Substring(same)); }
+        finally { sending = false; }
+    }
+
+    void Replay()
+    {
+        var keys = waiting.ToArray();
+        waiting.Clear();
+        foreach (var k in keys)
+        {
+            ushort vk = (ushort)k.vk, scan = (ushort)k.scan;
+            uint flags = vk == 0xE7 ? 4u : k.flags & 1;
+            var down = Press(vk == 0xE7 ? (ushort)0 : vk, scan, flags);
+            var up = Press(vk == 0xE7 ? (ushort)0 : vk, scan, flags | 2);
+            down.u.ki.extra = up.u.ki.extra = IntPtr.Zero;
+            send(vk == 0x10 || vk == 0x11 || vk == 0x12 || (vk >= 0xA0 && vk <= 0xA5) ? new[] { down } : new[] { down, up });
+        }
+    }
+
+    static bool ReplaceOnScreen(int remove, string text)
+    {
+        var gui = new GUI { size = Marshal.SizeOf(typeof(GUI)) };
+        if (GetGUIThreadInfo(0, ref gui) && gui.focus != IntPtr.Zero)
+        {
+            var name = new StringBuilder(64);
+            GetClassName(gui.focus, name, 64);
+            // Windows text boxes take the change in one step; Notepad garbles fast simulated typing.
+            if (Regex.IsMatch(name.ToString(), "^(Edit|RichEdit.*|RICHEDIT.*)$"))
+            {
+                int from, to;
+                SendMessage(gui.focus, 0xB0, out from, out to);
+                if (from != to || from < remove) return false;
+                SendMessage(gui.focus, 0xB1, (IntPtr)(to - remove), (IntPtr)to);
+                SendMessage(gui.focus, 0xC2, (IntPtr)1, text);
+                return true;
+            }
+        }
         var keys = new List<INPUT>();
-        for (int i = same; i < old.Length; i++) { keys.Add(Press(8, 0x0E, 0)); keys.Add(Press(8, 0x0E, 2)); }
-        foreach (char c in now.Substring(same)) { keys.Add(Press(0, c, 4)); keys.Add(Press(0, c, 6)); }
+        for (int i = 0; i < remove; i++) { keys.Add(Press(8, 0x0E, 0)); keys.Add(Press(8, 0x0E, 2)); }
+        foreach (char c in text) { keys.Add(Press(0, c, 4)); keys.Add(Press(0, c, 6)); }
         return keys.Count == 0 || send(keys.ToArray()) == keys.Count;
     }
 
@@ -460,6 +504,12 @@ class App : ApplicationContext
     [StructLayout(LayoutKind.Sequential)] struct MOUSEIN { public int x, y; public uint data, flags, time; public IntPtr extra; } // sets the size of the union
     [StructLayout(LayoutKind.Explicit)] struct UNION { [FieldOffset(0)] public MOUSEIN mi; [FieldOffset(0)] public KEYIN ki; }
     [StructLayout(LayoutKind.Sequential)] struct INPUT { public uint type; public UNION u; }
+    [StructLayout(LayoutKind.Sequential)] struct GUI { public int size, flags; public IntPtr active, focus, capture, menuOwner, moveSize, caret; public int left, top, right, bottom; }
+    [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint thread, ref GUI info);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr window, StringBuilder name, int size);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr window, int msg, out int from, out int to);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr window, int msg, IntPtr from, IntPtr to);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr window, int msg, IntPtr undo, string text);
     [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr window, int id, uint modifiers, uint vk);
     [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr window, int id);
     [DllImport("user32.dll")] static extern bool SetProcessDPIAware();

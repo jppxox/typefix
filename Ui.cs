@@ -138,8 +138,8 @@ class MainWindow : Form
 
         Choice("Language", "Language", () => Prefs.Language, "Polish + English", "Polish", "English");
         Choice("English spelling", "Variant", () => Prefs.Variant, "US", "UK");
-        rows.Add(new Row("Speed", () => Prefs.Delay <= 300 ? "Fastest" : Prefs.Delay <= 500 ? "Fast" : "Calm", null,
-            () => Prefs.Set("Delay", Prefs.Delay <= 300 ? 500 : Prefs.Delay <= 500 ? 1000 : 300)));
+        rows.Add(new Row("Speed", () => Prefs.Delay <= 250 ? "Fastest" : Prefs.Delay <= 500 ? "Fast" : "Calm", null,
+            () => Prefs.Set("Delay", Prefs.Delay <= 250 ? 500 : Prefs.Delay <= 500 ? 1000 : 250)));
         shortcut = new Row("On/off shortcut", () => capturing ? "Press keys..." : shortcutNote ?? Prefs.ShortcutText, null, () => { capturing = true; shortcutNote = null; });
         rows.Add(shortcut);
         Flag("Show notifications", "Notify", () => Prefs.Notify);
@@ -148,7 +148,7 @@ class MainWindow : Form
         Flag("Fix grammar and commas", "Grammar", () => Prefs.Grammar);
         Flag("Capital letters", "Capitals", () => Prefs.Capitals);
         Flag("Full stop at the end", "EndMark", () => Prefs.EndMark);
-        Flag("In chats, fix before Enter sends", "HoldEnter", () => Prefs.HoldEnter);
+        Flag("Finish the sentence on Enter", "HoldEnter", () => Prefs.HoldEnter);
         rows.Add(new Row("Reset skipped apps and server", () => "Reset", null, () => { Prefs.Set("Skip", Prefs.DefaultSkip); Prefs.Set("Server", Fixer.PublicServer); LoadFields(); }));
         settings.Controls.AddRange(rows.ToArray());
         skip = Field("Skipped apps (process names, comma separated)", out skipLabel);

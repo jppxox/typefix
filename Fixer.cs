@@ -32,9 +32,40 @@ static class Fixer
         ).Split(' ').ToDictionary(p => p.Split(':')[0], p => p.Split(':')[1]);
 
     static readonly HashSet<string> SkipTypes = new HashSet<string> { "style", "locale-violation", "register", "inconsistency" };
-    static readonly Regex Question = new Regex(
-        @"^(czy|gdzie|dlaczego|czemu|ile|po co|co tam|co u|why|where|who|how (are|do|did|is|can|much|many)|what (is|are|do|did|time)|(do|did|are|can|could|would|will) (you|we|they|i))\b",
-        RegexOptions.IgnoreCase);
+    static readonly Regex Laugh = new Regex(@"(^|\s)(x+d+|lo+l|lmf?ao|(ha|he|hi)+h?|:\S+)$", RegexOptions.IgnoreCase); // no full stop after these
+
+    static Regex Rx(string s) { return new Regex(s, RegexOptions.IgnoreCase); }
+
+    // Which mark ends a sentence. Word patterns only: a question that looks like a statement ("he left") still gets a full stop.
+    static readonly Regex Greeting = Rx(@"^((hej|hejka|cześć|siema|siemka|elo|ej|no|a|to|dobra|ok|okej|sorry|sory|halo|witam|hey|hi|hello|yo|so|and|but|wait|bro|mordo|stary|dude),? )+(?=\S)");
+    static readonly Regex Tag = Rx(@"(, (nie|prawda|co|tak|right|huh|yeah|ok|no)|\bco nie|\bnie\s?prawdaż|\b(isn't|aren't|don't|doesn't|didn't|won't|can't|wasn't) (it|you|they|he|she|we|i))$");
+    static readonly Regex NotQuestion = Rx(@"^(co (do|prawda|najmniej|najwyżej|gorsza|więcej|jakiś|chwilę|roku|dzień|tydzień|miesiąc)|jak (zwykle|na|najbardziej|najszybciej|widać|widzisz|wiesz|chcesz|wolisz|zawsze|dla|coś|już|będę|będziesz|tylko|mówiłem|mówiłam)|" +
+        @"kto (pierwszy|wie)|(jak|kiedy|co) \S+ .*\bto\b)(?= |$)|^(jak|kiedy|co|kto|który|która|które)\b.*,");
+    static readonly Regex Question = Rx(@"^((czy|gdzie|dlaczego|czemu|ile|skąd|dokąd|którędy|po co|na co|o co|o której|od kiedy|do kiedy|z kim|dla kogo|do kogo|u kogo|w czym|co|jak|kto|kogo|komu|kiedy|jaki|jaka|jakie|jakim|jaką|jakiego|który|która|które|którego|którą)|" +
+        @"(masz|macie|jesteś|jesteście|idziecie|będziecie|chcecie|możecie|robicie|wiecie|gracie|dasz|\p{L}{2,}[aieęy]sz(?<!\b(musisz|wiesz|nasz|wasz|klawisz))|\p{L}{2,}(łeś|łaś|liście|łyście))|" +
+        @"(why|where|whose|whom|which (one|of|is|are|do)|who|who's|what's|whats|where's|how's|when's)|(what|how|when) (is|are|am|do|does|did|was|were|will|would|can|could|should|has|have|you|u|we)|" +
+        @"what (time|about|kind|if|for|the|else|happened|color|colour|day)|how (much|many|long|old|often|far|about|come|big)|(what|how|when|huh|really|seriously)$|" +
+        @"(do|don't|did|didn't|does|doesn't|are|aren't|is|isn't|was|wasn't|were|can|can't|could|couldn't|would|wouldn't|will|won't|have|haven't|has|hasn't|should|shouldn't|am|may) (you|u|we|they|i|he|she|it|this|that|there|anyone|anybody|someone|somebody|everyone)|" +
+        @"(is|are|was|were|did|does|will|has) (the|my|your|his|her|our|their|these|those)|(you|u) (ok|okay|good|there|free|up|coming|sure|ready|busy|home|awake|down)|wanna|any (idea|ideas|chance|news|plans)|anyone|anybody)(?= |$)");
+    static readonly Regex Shout = Rx(@"^(wow|super|brawo|gratulacje|gratuluję|sto lat|wszystkiego najlepszego|wesołych|powodzenia|co za|jak (miło|fajnie|super|dobrze)|ale (super|fajnie|jazda)|happy (birthday|new year)|merry christmas|congrats|congratulations|good luck|let's go|no way|well done|awesome|what an?)(?= |$)");
+
+    // "Siema, co robisz", but "Siema wszystkim" and "Hi John".
+    static readonly Regex Hello = Rx(@"(?<=(^|[.!?]\s+)(siema|siemka|siemano|cześć|hej|hejka|elo|dzień dobry|dobry wieczór)) (?!(ws?|wsz\p{L}*|wam|ci|tam|państwu|serdecznie|ponownie|znowu|i|oraz|a|z|ze|po|na|do|w|dla|od)(\s|$))(?=\p{L})" +
+        @"|(?<=(^|[.!?]\s+)(hey|hi|hello|yo)) (?=(how|what|what's|where|when|why|who|can|could|are|is|do|did|will|would|have|i|i'm|i'll|you|we|it's|please|thanks|sorry)(\s|$))");
+
+    static string Mark(string sentence)
+    {
+        string s = sentence.Trim();
+        if (Tag.IsMatch(s)) return "?";
+        if (Shout.IsMatch(s)) return "!";
+        string core = Greeting.Replace(s, "");
+        if (Shout.IsMatch(core)) return "!";
+        return Question.IsMatch(core) && !NotQuestion.IsMatch(core) ? "?" : ".";
+    }
+
+    // Rules that need no server, for text already known to be Polish.
+    static readonly Regex ZeAfter = Rx(@"(?<=\b(wiem|wiesz|wie|wiemy|myślę|myślisz|myślałem|myślałam|mówię|mówi|mówisz|mówił|mówiła|powiedział|powiedziała|powiedz|widzę|widać|sądzę|uważam|nadzieję|szkoda|fajnie|dobrze|super|pewny|pewna|pewne|okazało się|wydaje się|mi się|dlatego|mimo|tylko|chyba|napisał|napisała|słyszałem|słyszałam|prawda|to|jest),? )z(?=e )");
+    static readonly Regex Comma = Rx(@"(?<=\p{L})(?<!\b(i|a|oraz|lub|albo|nie|mimo|chyba|tylko|dlatego|zwłaszcza|tym bardziej|jako|właśnie|po to|zamiast|ale|no|bo|więc|że)) (?=(że|żeby|ponieważ|bo|ale|gdyż|aby|lecz|więc|który|która|które|którzy|którego|której) \S)");
 
     public class Result { public string Text; public int Dot = -1; public HashSet<string> Changes = new HashSet<string>(); }
 
@@ -44,12 +75,16 @@ static class Fixer
     static readonly Dictionary<string, string> English = Pairs("ill:I'll,cuz:because,bcuz:because,becuz:because,dont:don't,doesnt:doesn't,didnt:didn't,cant:can't,couldnt:couldn't,wouldnt:wouldn't," +
         "shouldnt:shouldn't,isnt:isn't,arent:aren't,wasnt:wasn't,werent:weren't,havent:haven't,hasnt:hasn't,hadnt:hadn't,wont:won't,ive:I've,youre:you're,youve:you've,youll:you'll,theyre:they're," +
         "theyve:they've,thats:that's,whats:what's,theres:there's,lets:let's,alot:a lot,definately:definitely,teh:the,becouse:because,ppl:people,tmrw:tomorrow");
-    // Also used or meaningful in Polish, so only once LanguageTool says the text is English.
-    static readonly Dictionary<string, string> Short = Pairs("i:I,im:I'm,u:you,ur:your,pls:please,plz:please,thx:thanks,ty:thank you,rn:right now,abt:about,wat:what,wut:what,tho:though,thru:through,bc:because");
+    static readonly Dictionary<string, string> Slang = Pairs("xd:XD,xdd:XDD,xddd:XDDD,wogole:w ogóle,wogóle:w ogóle,wogule:w ogóle,wgl:w ogóle,nwm:nie wiem,niewiem:nie wiem,niemam:nie mam,niemoge:nie mogę,niemogę:nie mogę," +
+        "niechce:nie chcę,narazie:na razie,napewno:na pewno,poprostu:po prostu,odrazu:od razu,naprzyklad:na przykład,naprzykład:na przykład,conajmniej:co najmniej,spowrotem:z powrotem,wziasc:wziąć,wziąść:wziąć," +
+        "jusz:już,ktury:który,ktura:która,kture:które,muj:mój,dzieki:dzięki,dzk:dzięki,cb:ciebie,tb:tobie");
+    // Also used or meaningful in Polish, so only in text that is English.
+    static readonly Dictionary<string, string> Short = Pairs("im:I'm,u:you,ur:your,pls:please,plz:please,thx:thanks,ty:thank you,rn:right now,abt:about,wat:what,wut:what,tho:though,thru:through,bc:because");
     static readonly Regex Sick = new Regex(@"\b(am|is|are|was|were|be|been|being|i'm|im|he's|she's|feel|feels|felt|feeling|get|got|getting|fall|fell|look|looks|very|so|too|really|mentally|seriously|critically|terminally|an|the|and|or|of)\s+$", RegexOptions.IgnoreCase);
 
+    // minWords: add an end mark to sentences at least this long, 0 = never.
     // online = false uses only the built-in words, so it is instant.
-    public static Result Fix(string text, bool sentenceStart, bool addEnd, bool online, HashSet<string> rejected)
+    public static Result Fix(string text, bool sentenceStart, int minWords, bool online, HashSet<string> rejected)
     {
         var r = new Result();
         r.Text = Local(text, rejected, r.Changes);
@@ -59,25 +94,20 @@ static class Fixer
         {
             var reply = Check(r.Text);
             string next = Apply(r.Text, reply, sentenceStart, rejected, r.Changes);
-            if (Prefs.Spelling && Lang(reply).StartsWith("en")) next = Swap(next, Short, rejected, r.Changes);
+            if (Prefs.Spelling && Lang(reply).StartsWith("en")) next = Swap(next, w => Find(Short, w), rejected, r.Changes);
+            Speller.LastWasPolish = Lang(reply).StartsWith("pl");
             if (next == r.Text) break;
             r.Text = next;
         }
-        if (addEnd) AddEnd(r, rejected);
+        if (minWords > 0) AddEnd(r, rejected, minWords);
         return r;
     }
 
     // True when one more request would break the public server's limit.
-    public static bool Busy
+    public static bool Busy { get { return Prefs.Server == PublicServer && LastMinute >= PublicLimit; } }
+    public static int LastMinute
     {
-        get
-        {
-            lock (sent)
-            {
-                while (sent.Count > 0 && sent.Peek() < DateTime.Now.AddMinutes(-1)) sent.Dequeue();
-                return Prefs.Server == PublicServer && sent.Count >= PublicLimit;
-            }
-        }
+        get { lock (sent) { while (sent.Count > 0 && sent.Peek() < DateTime.Now.AddMinutes(-1)) sent.Dequeue(); return sent.Count; } }
     }
 
     static string Lang(IDictionary<string, object> reply) { return (string)((IDictionary<string, object>)reply["language"])["code"]; }
@@ -85,24 +115,59 @@ static class Fixer
     static string Local(string text, HashSet<string> rejected, HashSet<string> changes)
     {
         if (!Prefs.Spelling) return text;
-        if (Prefs.Language != 2) lock (Words) text = Swap(text, Words, rejected, changes);
-        if (Prefs.Language != 1) text = Swap(text, English, rejected, changes);
+        if (Prefs.Language != 2) 
+        {
+            bool polish = Prefs.Language == 1 || Speller.IsPolish(text);
+            text = Swap(text, w => Find(Slang, w) ?? Find(Words, w) ?? (polish ? Speller.Polish(w) : null), rejected, changes);
+            if (polish)
+            {
+                text = Once(text, ZeAfter, "ż", "z", rejected, changes);
+                if (Prefs.Grammar) text = Once(text, Comma, ", ", " ", rejected, changes);
+            }
+        }
+        if (Prefs.Language != 1) 
+        {
+            text = Swap(text, w => Find(English, w), rejected, changes);
+            if (Speller.IsEnglish(text)) text = Swap(text, w => Find(Short, w), rejected, changes);
+            text = Once(text, LoneI, "I", "i", rejected, changes);
+        }
+        if (Prefs.Grammar) text = Once(text, Hello, ", ", " ", rejected, changes);
         return text;
     }
 
-    static string Swap(string text, Dictionary<string, string> words, HashSet<string> rejected, HashSet<string> changes)
+    static readonly Regex LoneI = new Regex(@"(?<=^|[\s])i(?='(m|ll|ve|d)\b| (am|was|have|had|don't|didn't|can't|won't|will|would|think|know|want|need|like|love|just|really|got|guess|feel|hate|mean|see|said|should|could|can|do|did|hope|thought|went|wish)\b)");
+
+    static string Once(string text, Regex where, string fix, string old, HashSet<string> rejected, HashSet<string> changes)
+    {
+        int shift = 0;
+        return where.Replace(text, m =>
+        {
+            string key = (m.Index + shift) + ":" + old;
+            if (rejected.Contains(key)) return m.Value;
+            changes.Add(key);
+            shift += fix.Length - m.Length;
+            return fix;
+        });
+    }
+
+    static string Find(Dictionary<string, string> words, string word)
+    {
+        string fix;
+        lock (words) return words.TryGetValue(word, out fix) ? fix : null;
+    }
+
+    static string Swap(string text, Func<string, string> find, HashSet<string> rejected, HashSet<string> changes)
     {
         int shift = 0;
         return Regex.Replace(text, @"(?<![\p{L}\d'’@#:/._-])\p{L}+(?=$|[\s,!?;:)]|\.(?:$|\s))", m =>
         {
-            string fix;
-            if (!words.TryGetValue(m.Value.ToLowerInvariant(), out fix) || m.Value.Skip(1).Any(char.IsUpper)) return m.Value;
+            string fix = m.Value.Skip(1).Any(char.IsUpper) ? null : find(m.Value.ToLowerInvariant());
+            if (fix == null || fix == m.Value.ToLowerInvariant()) return m.Value;
             // "ill" after "feel", or ending the text, may really mean sick.
             if (fix == "I'll" && (m.Index + m.Length == text.TrimEnd().Length || ".,!?;:)".IndexOf(text[m.Index + m.Length]) >= 0 || Sick.IsMatch(text.Substring(0, m.Index)))) return m.Value;
             string key = (m.Index + shift) + ":" + m.Value;
             if (rejected.Contains(key)) return m.Value;
             if (char.IsUpper(m.Value[0])) fix = char.ToUpper(fix[0]) + fix.Substring(1);
-            if (fix == m.Value) return fix;
             changes.Add(key);
             shift += fix.Length - m.Length;
             return fix;
@@ -192,7 +257,7 @@ static class Fixer
         return options.Where(o => Distance(plain, Plain(o)) <= max).OrderBy(o => Distance(plain, Plain(o))).ThenByDescending(o => o.Length).FirstOrDefault();
     }
 
-    static string Plain(string s)
+    public static string Plain(string s)
     {
         return new string(s.ToLowerInvariant().Replace('ł', 'l').Normalize(NormalizationForm.FormD)
             .Where(c => CharUnicodeInfo.GetUnicodeCategory(c) != UnicodeCategory.NonSpacingMark).ToArray());
@@ -212,15 +277,15 @@ static class Fixer
     }
 
 
-    public static void AddEnd(Result r, HashSet<string> rejected)
+    public static void AddEnd(Result r, HashSet<string> rejected, int minWords)
     {
         string body = r.Text.TrimEnd();
         string last = Regex.Split(body, @"(?<=[.!?])\s+").Last();
-        if (last.Split(' ').Length < 2 || !char.IsLetterOrDigit(body[body.Length - 1])) return;
-        if (Regex.IsMatch(last, @"(\S+@\S+|https?:\S+|www\.\S+)$") || rejected.Contains("." + body.Length)) return;
+        if (body == "" || last.Split(' ').Length < minWords || !char.IsLetterOrDigit(body[body.Length - 1])) return;
+        if (Regex.IsMatch(last, @"(\S+@\S+|https?:\S+|www\.\S+)$") || Laugh.IsMatch(last) || rejected.Contains("." + body.Length)) return;
         r.Dot = body.Length;
         r.Changes.Add("." + body.Length);
-        r.Text = body + (Question.IsMatch(last) ? "?" : ".") + r.Text.Substring(body.Length);
+        r.Text = body + Mark(last) + r.Text.Substring(body.Length);
     }
 
     // A full stop added during a pause goes away when the user carries on with the same sentence.
@@ -247,17 +312,40 @@ static class Fixer
         Eq(End("Gdzie teraz jesteś"), "Gdzie teraz jesteś?");
         Eq(End("ok dobra"), "ok dobra.");
         Eq(End("ok"), "ok");
+        Eq(End("co dzisiaj robisz"), "co dzisiaj robisz?");
+        Eq(End("jak wrócę to zadzwonię"), "jak wrócę to zadzwonię.");
+        var bad = new List<string>();
+        foreach (string s in ("co robisz|siema co robisz|hej co tam u ciebie|jak to działa|kto idzie jutro|kiedy wracamy|idziesz jutro do szkoły|masz czas|widziałeś to|jesteś w domu|ile to kosztuje|o której będziesz|" +
+            "fajne to było, nie|którą wersję mam pobrać|możesz mi pomóc|co to jest|are you coming|what are you doing|where are u|you ok|how you doing|is the shop open|it's nice, isn't it|does it work|wanna play|" +
+            "hey can you help me|why not|did anyone see it|when is the party|what time is it|bro what is this").Split('|')) if (End(s) != s + "?") bad.Add(End(s));
+        foreach (string s in ("nie wiem co robisz|jak wrócę to zadzwonię|jak zwykle nic|idę do domu|musisz to zobaczyć|kiedyś tam byłem|zawsze tak jest|wiesz że tak jest|when i get home i will call|do your homework|have a nice day|" +
+            "i know what you mean|whatever you want|nasz dom jest duży|co prawda pada").Split('|')) if (End(s) != s + ".") bad.Add(End(s));
+        Eq(string.Join(" / ", bad), "");
+        Eq(Local("Siema co dzisiaj robisz", none, new HashSet<string>()), "Siema, co dzisiaj robisz");
+        Eq(Local("Siema wszystkim", none, new HashSet<string>()), "Siema wszystkim");
+        Eq(Local("Hi John", none, new HashSet<string>()), "Hi John");
+        Eq(Local("hey what are you doing", none, new HashSet<string>()), "hey, what are you doing");
+        Eq(End("Siema, co dzisiaj robisz"), "Siema, co dzisiaj robisz?");
+        Eq(End("ale beka XD"), "ale beka XD");
+        Eq(Local("xd to jest wogole dziwne ", none, new HashSet<string>()), "XD to jest w ogóle dziwne ");
+        Eq(Local("how are u ", none, new HashSet<string>()), "how are you ");
+        Eq(Local("jestem u ciebie ", none, new HashSet<string>()), "jestem u ciebie ");
+        Eq(End("what a day"), "what a day!");
+        Eq(End("sto lat kochana"), "sto lat kochana!");
+        if (Speller.Polish("przyjsc") != null) Eq(Local("pojade tam wlaczyc swiatlo ", none, new HashSet<string>()), "pojadę tam włączyć światło ");
+        if (Speller.Polish("przyjsc") != null) Eq(Local("mysle ze nie przyjde bo jestem chory ale zadzwonie ", none, new HashSet<string>()), "myślę, że nie przyjdę, bo jestem chory, ale zadzwonię ");
+        Eq(Local("the base is made here ", none, new HashSet<string>()), "the base is made here ");
         Eq(Capital("ide tam", none, new HashSet<string>()), "Ide tam");
         Eq(Capital("https://a.pl", none, new HashSet<string>()), "https://a.pl");
         Eq(Local("Moge isc jutro moge", none, new HashSet<string>()), "Mogę iść jutro mogę");
         Eq(Local("moge isc ", new HashSet<string> { "0:moge" }, new HashSet<string>()), "moge iść ");
-        Eq(Local("ill do it cuz i dont care", none, new HashSet<string>()), "I'll do it because i don't care");
+        Eq(Local("ill do it cuz i dont care", none, new HashSet<string>()), "I'll do it because I don't care");
         Eq(Local("I feel ill today", none, new HashSet<string>()), "I feel ill today");
-        Eq(Swap("im here, u ok", Short, none, new HashSet<string>()), "I'm here, you ok");
+        Eq(Swap("im here, u ok", w => Find(Short, w), none, new HashSet<string>()), "I'm here, you ok");
         Eq(Choose("MORFOLOGIK_RULE_EN_US", "helo", new List<string> { "held", "hello" }), "hello");
         Eq(End("Idę do domu!"), "Idę do domu!");
     }
-    static string End(string s) { var r = new Result { Text = s }; AddEnd(r, new HashSet<string>()); return r.Text; }
+    static string End(string s) { var r = new Result { Text = s }; AddEnd(r, new HashSet<string>(), 2); return r.Text; }
     static void Eq(string a, string b) { if (a != b) throw new Exception("got: " + a + " | want: " + b); }
 }
 
