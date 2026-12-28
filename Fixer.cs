@@ -305,7 +305,7 @@ static class Fixer
             "{\"offset\":6,\"length\":8,\"replacements\":[{\"value\":\"z jutro\"}],\"rule\":{\"id\":\"ZE_Z_SPOL\",\"issueType\":\"misspelling\"}}]}");
         Eq(Apply("mysle ze jutro", reply, true, none, new HashSet<string>()), "myślę że jutro");
         Eq(Apply("mysle ze jutro", reply, true, new HashSet<string> { "0:mysle" }, new HashSet<string>()), "mysle że jutro");
-        Eq(Choose("MORFOLOGIK_RULE_PL_PL", "Piechx", new List<string> { "Piecho" }), null);
+        Eq(Choose("MORFOLOGIK_RULE_PL_PL", "Zorvex", new List<string> { "Zorvek" }), null);
         Eq(DropDot("Idę do. sklepu", 6), "Idę do sklepu");
         Eq(DropDot("Idę do domu. Potem", 11), "Idę do domu. Potem");
         Eq(End("Idę do domu "), "Idę do domu. ");
