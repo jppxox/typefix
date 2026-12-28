@@ -40,7 +40,7 @@ static class Fixer
     static readonly Regex Greeting = Rx(@"^((hej|hejka|cześć|siema|siemka|elo|ej|no|a|to|dobra|ok|okej|sorry|sory|halo|witam|hey|hi|hello|yo|so|and|but|wait|bro|mordo|stary|dude),? )+(?=\S)");
     static readonly Regex Tag = Rx(@"(, (nie|prawda|co|tak|right|huh|yeah|ok|no)|\bco nie|\bnie\s?prawdaż|\b(isn't|aren't|don't|doesn't|didn't|won't|can't|wasn't) (it|you|they|he|she|we|i))$");
     static readonly Regex NotQuestion = Rx(@"^(co (do|prawda|najmniej|najwyżej|gorsza|więcej|jakiś|chwilę|roku|dzień|tydzień|miesiąc)|jak (zwykle|na|najbardziej|najszybciej|widać|widzisz|wiesz|chcesz|wolisz|zawsze|dla|coś|już|będę|będziesz|tylko|mówiłem|mówiłam)|" +
-        @"kto (pierwszy|wie)|(jak|kiedy|co) \S+ .*\bto\b)(?= |$)|^(jak|kiedy|co|kto|który|która|które)\b.*,");
+        @"kto (pierwszy|wie)|(jak|kiedy|co) \S+ .*\bto\b)(?= |$)|^(jak|kiedy|co|kto|który|która|które)\b([^,]*, to\b|(?![^,]*(\p{L}{2}sz|jesteś|jesteście|masz|macie|łeś|łaś)\b)[^,]*,)");
     static readonly Regex Question = Rx(@"^((czy|gdzie|dlaczego|czemu|ile|skąd|dokąd|którędy|po co|na co|o co|o której|od kiedy|do kiedy|z kim|dla kogo|do kogo|u kogo|w czym|co|jak|kto|kogo|komu|kiedy|jaki|jaka|jakie|jakim|jaką|jakiego|który|która|które|którego|którą)|" +
         @"(masz|macie|jesteś|jesteście|idziecie|będziecie|chcecie|możecie|robicie|wiecie|gracie|dasz|\p{L}{2,}[aieęy]sz(?<!\b(musisz|wiesz|nasz|wasz|klawisz))|\p{L}{2,}(łeś|łaś|liście|łyście))|" +
         @"(why|where|whose|whom|which (one|of|is|are|do)|who|who's|what's|whats|where's|how's|when's)|(what|how|when) (is|are|am|do|does|did|was|were|will|would|can|could|should|has|have|you|u|we)|" +
@@ -65,7 +65,7 @@ static class Fixer
 
     // Rules that need no server, for text already known to be Polish.
     static readonly Regex ZeAfter = Rx(@"(?<=\b(wiem|wiesz|wie|wiemy|myślę|myślisz|myślałem|myślałam|mówię|mówi|mówisz|mówił|mówiła|powiedział|powiedziała|powiedz|widzę|widać|sądzę|uważam|nadzieję|szkoda|fajnie|dobrze|super|pewny|pewna|pewne|okazało się|wydaje się|mi się|dlatego|mimo|tylko|chyba|napisał|napisała|słyszałem|słyszałam|prawda|to|jest),? )z(?=e )");
-    static readonly Regex Comma = Rx(@"(?<=\p{L})(?<!\b(i|a|oraz|lub|albo|nie|mimo|chyba|tylko|dlatego|zwłaszcza|tym bardziej|jako|właśnie|po to|zamiast|ale|no|bo|więc|że)) (?=(że|żeby|ponieważ|bo|ale|gdyż|aby|lecz|więc|który|która|które|którzy|którego|której) \S)");
+    static readonly Regex Comma = Rx(@"(?<=\p{L})(?<!\b(i|a|oraz|lub|albo|nie|mimo|chyba|tylko|dlatego|zwłaszcza|tym bardziej|jako|właśnie|po to|zamiast|ale|no|bo|więc|że)) (?=(że|żeby|ponieważ|bo|ale|gdyż|aby|lecz|więc|który|która|które|którzy|którego|której) \S)|(?<=\b(nie wiem|nie wiesz|nie wie)) (?=(czy|może|co|jak|gdzie|kiedy|dlaczego|czemu|ile|kto) \p{L})");
 
     public class Result { public string Text; public int Dot = -1; public HashSet<string> Changes = new HashSet<string>(); }
 
@@ -315,10 +315,10 @@ static class Fixer
         Eq(End("co dzisiaj robisz"), "co dzisiaj robisz?");
         Eq(End("jak wrócę to zadzwonię"), "jak wrócę to zadzwonię.");
         var bad = new List<string>();
-        foreach (string s in ("co robisz|siema co robisz|hej co tam u ciebie|jak to działa|kto idzie jutro|kiedy wracamy|idziesz jutro do szkoły|masz czas|widziałeś to|jesteś w domu|ile to kosztuje|o której będziesz|" +
+        foreach (string s in ("co robisz|Siema, co dzisiaj robisz, bo ja idę do kina|siema co robisz|hej co tam u ciebie|jak to działa|kto idzie jutro|kiedy wracamy|idziesz jutro do szkoły|masz czas|widziałeś to|jesteś w domu|ile to kosztuje|o której będziesz|" +
             "fajne to było, nie|którą wersję mam pobrać|możesz mi pomóc|co to jest|are you coming|what are you doing|where are u|you ok|how you doing|is the shop open|it's nice, isn't it|does it work|wanna play|" +
             "hey can you help me|why not|did anyone see it|when is the party|what time is it|bro what is this").Split('|')) if (End(s) != s + "?") bad.Add(End(s));
-        foreach (string s in ("nie wiem co robisz|jak wrócę to zadzwonię|jak zwykle nic|idę do domu|musisz to zobaczyć|kiedyś tam byłem|zawsze tak jest|wiesz że tak jest|when i get home i will call|do your homework|have a nice day|" +
+        foreach (string s in ("nie wiem co robisz|jak wrócę to zadzwonię|jak zwykle nic|jak przyjdziesz, to pogadamy|kto pierwszy, ten lepszy|idę do domu|musisz to zobaczyć|kiedyś tam byłem|zawsze tak jest|wiesz że tak jest|when i get home i will call|do your homework|have a nice day|" +
             "i know what you mean|whatever you want|nasz dom jest duży|co prawda pada").Split('|')) if (End(s) != s + ".") bad.Add(End(s));
         Eq(string.Join(" / ", bad), "");
         Eq(Local("Siema co dzisiaj robisz", none, new HashSet<string>()), "Siema, co dzisiaj robisz");
@@ -326,6 +326,7 @@ static class Fixer
         Eq(Local("Hi John", none, new HashSet<string>()), "Hi John");
         Eq(Local("hey what are you doing", none, new HashSet<string>()), "hey, what are you doing");
         Eq(End("Siema, co dzisiaj robisz"), "Siema, co dzisiaj robisz?");
+        if (Speller.Polish("przyjsc") != null) Eq(Local("nwm moze przyjde pozniej ", none, new HashSet<string>()), "nie wiem, może przyjdę później ");
         Eq(End("ale beka XD"), "ale beka XD");
         Eq(Local("xd to jest wogole dziwne ", none, new HashSet<string>()), "XD to jest w ogóle dziwne ");
         Eq(Local("how are u ", none, new HashSet<string>()), "how are you ");

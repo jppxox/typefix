@@ -83,15 +83,16 @@ class App : ApplicationContext
     enum Stage { Words, Online, End } // built-in words at once, LanguageTool after a short pause, full stop after a longer one
 
     const int EndMs = 700, MaxText = 600, EnterMs = 700; // Enter waits for the fix, EnterMs at most
-    static readonly IntPtr Mine = (IntPtr)0x54595046;
+    static readonly IntPtr Mine = (IntPtr)0x54595046, Replayed = (IntPtr)0x54595047;
     // These report their text loosely, so a mismatch with the typed keys is not a reason to stop.
     static readonly HashSet<string> Chats = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
         "Discord", "DiscordPTB", "DiscordCanary", "Vesktop", "Slack", "Telegram", "Messenger", "WhatsApp", "WhatsApp.Root", "Signal", "ms-teams" };
 
     // Returns the text on screen that matches what was typed, or null when it must not be sent or changed.
     delegate string Inspector(IntPtr win, string typed, out bool start, out bool end, out string note);
-    static Inspector inspect = Inspect; // all three replaced in tests
+    static Inspector inspect = Inspect; // all four replaced in tests
     static Func<int, string, bool> replace = ReplaceOnScreen;
+    static Func<int, string> tail = ScreenTail;
     static Func<INPUT[], uint> send = k => SendInput((uint)k.Length, k, Marshal.SizeOf(typeof(INPUT)));
 
     readonly StringBuilder buf = new StringBuilder();
@@ -103,9 +104,11 @@ class App : ApplicationContext
     HashSet<string> rejected = new HashSet<string>();
     IntPtr window;
     Stage next;
-    int version, session, dot = -1;
+    int version, session, misses, dot = -1;
+    static int chatSettle = 130, chatPace = 15; // ms: editors like Discord's need a rest after a fix, then the held keys one at a time
+    bool chat;
     readonly List<KBD> waiting = new List<KBD>();
-    bool enabled, started, busy, sending, deadKey, enterHeld, clean;
+    bool enabled, started, busy, sending, deadKey, replaying, enterHeld, clean;
     DateTime retryAt;
 
     App()
@@ -180,11 +183,12 @@ class App : ApplicationContext
 
     IntPtr OnKey(int code, IntPtr msg, IntPtr data)
     {
-        if (code >= 0 && enabled && ((int)msg == 0x100 || (int)msg == 0x104))
+        if (code >= 0 && enabled)
         {
             var k = (KBD)Marshal.PtrToStructure(data, typeof(KBD));
-            if (k.extra != Mine && sending) { waiting.Add(k); return (IntPtr)1; } // replayed once the fix is in
-            if (k.extra != Mine && Key(k)) return (IntPtr)1;
+            // Presses and releases are both held and replayed in order; a lone Ctrl press would leave Ctrl stuck.
+            if (k.extra != Mine && k.extra != Replayed && (sending || replaying)) { waiting.Add(k); return (IntPtr)1; }
+            if (k.extra != Mine && ((int)msg == 0x100 || (int)msg == 0x104) && Key(k)) return (IntPtr)1;
         }
         return CallNextHookEx(IntPtr.Zero, code, msg, data);
     }
@@ -194,7 +198,7 @@ class App : ApplicationContext
     // A held Enter must always reach the app.
     void ReleaseEnter()
     {
-        if (!enterHeld) return;
+        if (!enterHeld || sending) return; // Correct releases it after the fix
         enterHeld = false; enterTimer.Stop();
         send(new[] { Press(13, 0, 0), Press(13, 0, 2) });
         Clear();
@@ -227,7 +231,7 @@ class App : ApplicationContext
         }
         if (vk == 0x10 || vk == 0x11 || vk == 0x12 || vk == 0x14 || (vk >= 0xA0 && vk <= 0xA5)) return false;
         IntPtr fg = GetForegroundWindow();
-        if (fg != window) { Clear(); window = fg; }
+        if (fg != window) { Clear(); window = fg; chat = IsChat(fg); }
         bool ctrl = Down(0x11), alt = Down(0x12), altGr = Down(0xA5) && ctrl;
         if (vk == 13 && !Down(0x10) && !ctrl && !alt && HoldEnter()) return true;
         if (((ctrl || alt) && !altGr) || Down(0x5B) || Down(0x5C)) { Clear(); return false; }
@@ -264,13 +268,21 @@ class App : ApplicationContext
         Schedule(wordEnded ? Stage.Words : Stage.Online, wordEnded ? 1 : Prefs.Delay);
     }
 
+    static bool IsChat(IntPtr win)
+    {
+        uint pid;
+        GetWindowThreadProcessId(win, out pid);
+        try { using (var p = Process.GetProcessById((int)pid)) return Chats.Contains(p.ProcessName); }
+        catch (ArgumentException) { return false; }
+    }
+
     void Schedule(Stage stage, int ms) { next = stage; timer.Stop(); timer.Interval = Math.Max(1, ms); timer.Start(); }
 
     static bool HasWord(string s) { return Regex.IsMatch(s, @"\p{L}{3}|\p{L}\s+\p{L}"); }
 
     async void Correct()
     {
-        if (busy) return; // the timer keeps ticking and tries again
+        if (busy || replaying) return; // the timer keeps ticking and tries again
         timer.Stop();
         string typed = buf.ToString();
         if (!HasWord(typed) && !enterHeld) return;
@@ -297,25 +309,36 @@ class App : ApplicationContext
             });
             if (ses != session || GetForegroundWindow() != win) return;
             if (r == null) { Status(note); return; }
-            string now = buf.ToString(), tail = "";
+            string now = buf.ToString(), more = "";
             if (v != version)
             {
                 // The user typed on meanwhile: keep the fix and put the new letters behind it.
                 if (screen != typed || !now.StartsWith(typed, StringComparison.Ordinal)) return;
-                tail = now.Substring(typed.Length);
+                more = now.Substring(typed.Length);
             }
             else now = screen;
             if (Down(0x10) || Down(0x11) || Down(0x12)) { if (!forEnter && v == version) Schedule(stage, 30); return; }
-            string target = tail == "" ? r.Text : Fixer.DropDot(r.Text + tail, r.Dot >= 0 ? r.Dot : dot);
+            string target = more == "" ? r.Text : Fixer.DropDot(r.Text + more, r.Dot >= 0 ? r.Dot : dot);
+            if (target != now)
+            {
+                bool done = await Replace(now, target);
+                if (ses != session) return;
+                if (!done)
+                {
+                    // The app has not caught up with the keys yet.
+                    if (++misses < 4 && !forEnter) Schedule(stage, 80);
+                    return;
+                }
+            }
+            misses = 0;
             buf.Clear().Append(target);
-            if (target != now && !Replace(now, target)) { Clear(); return; }
-            if (tail == "" && r.Dot >= 0) dot = r.Dot;
+            if (more == "" && r.Dot >= 0) dot = r.Dot;
             else if (dot >= target.Length || (dot >= 0 && (".?".IndexOf(target[dot]) < 0 || target.Substring(dot + 1).Trim() != ""))) dot = -1;
             rejected.UnionWith(r.Changes);
             if (target != now) Status("fixed in " + clock.ElapsedMilliseconds + " ms");
             else if (stage == Stage.Online && !online) Status("server limit, only built-in words for now");
             if (v != version) return; // Touch has already scheduled the next step
-            if (waiting.Count > 0) { Replay(); return; } // these keys schedule it
+            if (waiting.Count > 0) return; // these keys schedule it
             // The built-in dictionary has done Polish; other text goes online after every word while the server's limit is far.
             if (stage == Stage.Words) Schedule(Stage.Online, !polish && Fixer.LastMinute < 10 ? 1 : Prefs.Delay);
             else
@@ -404,28 +427,77 @@ class App : ApplicationContext
     }
 
     // A key pressed while the fix is being typed would land in the middle of it, so OnKey holds it back until Replay.
-    bool Replace(string old, string now)
+    // Editors like Discord's apply input late and scramble what comes too early, so every step waits until it shows on screen.
+    async Task<bool> Replace(string old, string now)
     {
         int same = 0;
         while (same < old.Length && same < now.Length && old[same] == now[same]) same++;
+        string kept = old.Substring(0, same), text = now.Substring(same);
         sending = true;
-        try { return replace(old.Length - same, now.Substring(same)); }
+        try
+        {
+            if (!await Shows(old, null)) return false;
+            if (same < old.Length)
+            {
+                if (!replace(old.Length - same, "")) return false;
+                await Shows(kept, old);
+            }
+            if (text != "" && !replace(0, text)) return false;
+            await Shows(now, null);
+            if (chat) await Task.Delay(chatSettle);
+            return true;
+        }
         finally { sending = false; }
     }
 
-    void Replay()
+    static Task<bool> Shows(string text, string gone)
     {
-        var keys = waiting.ToArray();
-        waiting.Clear();
-        foreach (var k in keys)
+        return Task.Run(() =>
         {
-            ushort vk = (ushort)k.vk, scan = (ushort)k.scan;
-            uint flags = vk == 0xE7 ? 4u : k.flags & 1;
-            var down = Press(vk == 0xE7 ? (ushort)0 : vk, scan, flags);
-            var up = Press(vk == 0xE7 ? (ushort)0 : vk, scan, flags | 2);
-            down.u.ki.extra = up.u.ki.extra = IntPtr.Zero;
-            send(vk == 0x10 || vk == 0x11 || vk == 0x12 || (vk >= 0xA0 && vk <= 0xA5) ? new[] { down } : new[] { down, up });
+            var clock = Stopwatch.StartNew();
+            do
+            {
+                string s = tail(Math.Max(text.Length, gone == null ? 0 : gone.Length) + 8);
+                if (s == null) return true; // the app does not expose its text
+                if (s.EndsWith(Clean(text), StringComparison.Ordinal) && (gone == null || !s.EndsWith(Clean(gone), StringComparison.Ordinal))) return true;
+                Thread.Sleep(4);
+            } while (clock.ElapsedMilliseconds < 200);
+            return false;
+        });
+    }
+
+    // Text just before the caret, null when unknown.
+    static string ScreenTail(int length)
+    {
+        try
+        {
+            object o;
+            if (!AutomationElement.FocusedElement.TryGetCurrentPattern(TextPattern.Pattern, out o)) return null;
+            var sel = ((TextPattern)o).GetSelection();
+            if (sel.Length == 0) return null;
+            sel[0].MoveEndpointByUnit(TextPatternRangeEndpoint.Start, TextUnit.Character, -length);
+            return Clean(sel[0].GetText(-1));
         }
+        catch (Exception) { return null; }
+    }
+
+    async void Replay()
+    {
+        if (replaying) return;
+        replaying = true; // keys pressed now queue up behind the held ones
+        try
+        {
+            while (waiting.Count > 0)
+            {
+                var k = waiting[0];
+                waiting.RemoveAt(0);
+                var key = Press(k.vk == 0xE7 ? (ushort)0 : (ushort)k.vk, (ushort)k.scan, (k.vk == 0xE7 ? 4u : k.flags & 1) | (k.flags & 0x80) >> 6); // 0x80: released
+                key.u.ki.extra = Replayed;
+                send(new[] { key });
+                if (chat && (k.flags & 0x80) == 0) await Task.Delay(chatPace);
+            }
+        }
+        finally { replaying = false; }
     }
 
     static bool ReplaceOnScreen(int remove, string text)
